@@ -2,7 +2,7 @@
 
 ## One-time setup
 
-1. Sign in to [ToDone](https://todone-puce.vercel.app) and let your tasks sync.
+1. Sign in to [ToDone with account sync](https://cc-things.vercel.app) and verify your tasks are present and synced. The separate `todone-puce.vercel.app` deployment is local-only. Its browser data cannot be read by the account API. Changing sites does not transfer tasks.
 2. In **Settings → Automation**, choose **Read tasks only**, name the token for the job and select **Create token**.
 3. Copy the value once into the scheduler's secret store as `TODONE_READ_TOKEN`. Keep it out of chat, URLs, command arguments, Git and logs. Give each integration its own credential.
 4. Set `TODONE_TIME_ZONE` to your planning zone, for example `America/Indianapolis`. This is useful when your device's default zone has never synced.
@@ -31,7 +31,7 @@ Example for the morning list in Indianapolis
 
 ```http
 GET /api/v1/tasks?due=today&timeZone=America%2FIndianapolis&limit=100 HTTP/1.1
-Host: todone-puce.vercel.app
+Host: cc-things.vercel.app
 Authorization: Bearer <token>
 ```
 
@@ -47,7 +47,7 @@ Run [daily-tasks.mjs](../scripts/daily-tasks.mjs) with Node.js 20.9 or newer. No
 node scripts/daily-tasks.mjs
 ```
 
-The runner must inject the variables above at runtime. The script only contacts the fixed ToDone production address, refuses redirects and rejects full-access credentials. It requests all three deadline groups, pins one planning date across pages and writes a single JSON object with `asOf`, `today`, `overdue` and `upcoming`. Tasks contain only ID, title and deadline. Treat output as private. Send stdout to a protected consumer or file and disable automatic stdout logging.
+The runner must inject the variables above at runtime. The script only contacts `https://cc-things.vercel.app`, refuses redirects and rejects full-access credentials. It requests all three deadline groups, pins one planning date across pages and writes a single JSON object with `asOf`, `today`, `overdue` and `upcoming`. Tasks contain only ID, title and deadline. Treat output as private. Send stdout to a protected consumer or file and disable automatic stdout logging.
 
 Example for a private Unix runner with secrets already injected, an existing owner-only output directory, and a local clock configured for the desired time zone
 

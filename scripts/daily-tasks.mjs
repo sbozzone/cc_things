@@ -7,7 +7,7 @@ export async function dailyTasks(token, timeZone, send = fetch) {
   }
   const result = { asOf: null, today: [], overdue: [], upcoming: [] };
   for (const bucket of ['today', 'overdue', 'upcoming']) {
-    const url = new URL('https://todone-puce.vercel.app/api/v1/tasks');
+    const url = new URL('https://cc-things.vercel.app/api/v1/tasks');
     url.searchParams.set('due', bucket);
     url.searchParams.set('limit', '200');
     const seen = new Set();

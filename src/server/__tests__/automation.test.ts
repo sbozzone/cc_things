@@ -142,7 +142,7 @@ describe('daily reads', () => {
   it('runs the unattended client against paginated handlers without secrets or notes in output', async () => {
     const send = vi.fn(async (href: string, options: RequestInit) => {
       const url = new URL(href);
-      expect(url.origin).toBe('https://todone-puce.vercel.app');
+      expect(url.origin).toBe('https://cc-things.vercel.app');
       expect(options.redirect).toBe('error');
       url.searchParams.set('limit', '1');
       return list(new Request(url, options));

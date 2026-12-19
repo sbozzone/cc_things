@@ -162,7 +162,7 @@ immediately without re-persisting or re-queueing it.
 
 ## Automation API
 
-Create a token in **Settings → Automation** (requires an account). **Read tasks only**
+Create a token in **Settings → Automation** on [the account-enabled deployment](https://cc-things.vercel.app). **Read tasks only**
 (`tasks:read`) is the default in Settings. Existing tokens retain full access. Send
 `Authorization: Bearer <token>` over HTTPS. Use an `Idempotency-Key` on creates.
 See [daily retrieval and ChatGPT integration](docs/automation.md) for setup, examples and limitations.
