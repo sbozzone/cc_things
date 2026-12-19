@@ -5,10 +5,11 @@ export async function dailyTasks(token, timeZone, send = fetch) {
   if (!/^td_read_[A-Za-z0-9_-]{43}$/.test(token ?? '')) {
     throw new Error('Set TODONE_READ_TOKEN to a ToDone read-only token.');
   }
-  const result = { asOf: null, today: [], overdue: [], upcoming: [] };
-  for (const bucket of ['today', 'overdue', 'upcoming']) {
+  const result = { asOf: null, today: [], overdue: [], upcoming: [], myDay: [] };
+  for (const bucket of ['today', 'overdue', 'upcoming', 'myDay']) {
     const url = new URL('https://cc-things.vercel.app/api/v1/tasks');
-    url.searchParams.set('due', bucket);
+    if (bucket === 'myDay') url.searchParams.set('view', 'today');
+    else url.searchParams.set('due', bucket);
     url.searchParams.set('limit', '200');
     const seen = new Set();
     while (true) {
@@ -25,7 +26,8 @@ export async function dailyTasks(token, timeZone, send = fetch) {
       result.asOf = page.asOf;
       url.searchParams.delete('timeZone');
       for (const { id, title, deadline } of page.data) {
-        if (typeof id !== 'string' || typeof title !== 'string' || typeof deadline !== 'string') {
+        const undated = bucket === 'myDay' && deadline === null;
+        if (typeof id !== 'string' || typeof title !== 'string' || (!undated && typeof deadline !== 'string')) {
           throw new Error('Unexpected task format.');
         }
         result[bucket].push({ id, title, deadline });
@@ -36,7 +38,10 @@ export async function dailyTasks(token, timeZone, send = fetch) {
       seen.add(cursor);
       url.searchParams.set('cursor', cursor);
     }
-    result[bucket].sort((a, b) => a.deadline.localeCompare(b.deadline));
+    result[bucket].sort((a, b) => {
+      if (a.deadline === null) return b.deadline === null ? 0 : 1;
+      return b.deadline === null ? -1 : a.deadline.localeCompare(b.deadline);
+    });
   }
   return result;
 }

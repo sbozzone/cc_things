@@ -148,9 +148,15 @@ describe('daily reads', () => {
       return list(new Request(url, options));
     });
     const result = await dailyTasks(read, 'America/Indianapolis', send);
-    expect(send).toHaveBeenCalledTimes(4);
+    expect(send).toHaveBeenCalledTimes(7);
+    const myDayPages = send.mock.calls.map(([href]) => new URL(href).searchParams)
+      .filter((params) => params.get('view') === 'today');
+    expect(myDayPages).toHaveLength(3);
+    expect(myDayPages.every((params) => params.get('asOf') === '2026-10-22' && !params.has('due'))).toBe(true);
     expect(result.asOf).toBe('2026-10-22');
-    expect(result.today).toHaveLength(2);
+    expect(result.today.map(({ id }) => id)).toEqual(['a', 'h']);
+    expect(result.myDay.map(({ id }) => id)).toEqual(['a', 'h', 'd']);
+    expect(result.myDay.at(-1)).toEqual({ id: 'd', title: 'Task d', deadline: null });
     expect(result.overdue).toHaveLength(1);
     expect(result.upcoming).toHaveLength(1);
     expect(JSON.stringify(result)).not.toContain('private');

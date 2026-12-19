@@ -47,7 +47,11 @@ Run [daily-tasks.mjs](../scripts/daily-tasks.mjs) with Node.js 20.9 or newer. No
 node scripts/daily-tasks.mjs
 ```
 
-The runner must inject the variables above at runtime. The script only contacts `https://cc-things.vercel.app`, refuses redirects and rejects full-access credentials. It requests all three deadline groups, pins one planning date across pages and writes a single JSON object with `asOf`, `today`, `overdue` and `upcoming`. Tasks contain only ID, title and deadline. Treat output as private. Send stdout to a protected consumer or file and disable automatic stdout logging.
+The runner must inject the variables above at runtime. The script only contacts `https://cc-things.vercel.app`, refuses redirects and rejects full-access credentials. It pins one planning date across all pages and returns one JSON object with `asOf`, `today`, `overdue`, `upcoming` and `myDay`.
+
+The first three lists group tasks by deadline. The separate `myDay` list uses `view=today` and includes manually selected tasks. Undated tasks appear last with `deadline: null`. A task can appear in both My Day and a deadline group. For a briefing, show My Day first and skip IDs already shown when listing the other groups. Use IDs only for matching and display titles and dates.
+
+Tasks contain only ID, title and deadline. Treat output as private. Send stdout to a protected consumer or file and disable automatic stdout logging.
 
 Example for a private Unix runner with secrets already injected, an existing owner-only output directory, and a local clock configured for the desired time zone
 
