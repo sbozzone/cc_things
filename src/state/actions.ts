@@ -3,6 +3,7 @@
 import * as commands from '@/core/commands';
 import { effectiveTaskTags } from '@/core/tags';
 import { newId } from '@/core/ids';
+import { completedLogbookTaskIds } from '@/core/selectors';
 import {
   onOccurrenceCanceled, onOccurrenceCompleted, onOccurrenceReopened,
 } from '@/core/recurrence';
@@ -124,6 +125,17 @@ export function deleteTasks(ids: string[]): void {
     toast: { message: `Moved ${ids.length === 1 ? 'task' : `${ids.length} tasks`} to Trash`, tone: 'info', actionLabel: 'Undo', action: () => app().undo() },
   });
   state.clearSelection();
+}
+
+export function trashLogbookTasks(requested: readonly string[]): void {
+  const state = app();
+  if (state.view !== 'logbook') return;
+  // Sync can reopen tasks or add completions while the confirmation is open.
+  const allowed = new Set(requested);
+  const ids = completedLogbookTaskIds(state.list()).filter((id) => allowed.has(id));
+  if (!ids.length) return;
+  if (state.openItemId && ids.includes(state.openItemId)) state.openItem(null);
+  deleteTasks(ids);
 }
 
 export function restoreItem(id: string): void {

@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createArea, createProject, createTask } from '@/core/commands';
+import { createArea, createProject, createTask, deleteTask, setTaskStatus } from '@/core/commands';
 import { buildIndexes, runView, type ViewKey } from '@/core/selectors';
 import { Harness } from '@/core/testing';
 import { ListView } from '../ListView';
@@ -50,6 +50,28 @@ function render(view: ViewKey = 'today') {
 }
 
 describe('phone list reading and selection modes', () => {
+  it('offers individual and bulk Trash only for completed Logbook tasks on phone and desktop', () => {
+    h.apply(setTaskStatus(h.db, h.ctx(), errandId, 'canceled'));
+    expect(render('logbook')).not.toContain('Trash completed');
+    h.apply(setTaskStatus(h.db, h.ctx(), taskId, 'completed'));
+    for (const phone of [true, false]) {
+      mocks.phone = phone;
+      const markup = render('logbook');
+      expect(markup).toContain('Trash completed (1)');
+      expect(markup).toContain('aria-label="Move Finish the garden to Trash"');
+      expect(markup).not.toContain('Move Collect supplies');
+      expect(render('today')).not.toContain('Trash completed');
+    }
+    mocks.phone = true;
+    mocks.selection = [taskId];
+    expect(render('logbook')).toContain('>Trash</button>');
+    expect(render('logbook')).not.toContain('Trash completed');
+    mocks.selection = [];
+    h.apply(deleteTask(h.db, h.ctx(), taskId));
+    expect(render('trash')).toContain('>Restore</button>');
+    expect(render('logbook')).not.toContain('Trash completed');
+  });
+
   it('shows one completion control per task without extra selection circles or handles', () => {
     const markup = render();
     expect(markup.match(/role="checkbox"/g)).toHaveLength(3);

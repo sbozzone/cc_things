@@ -7,7 +7,8 @@ import { emptyTagFilter, getSelectableTags, getTag, tagFilterActive, tagPath } f
 import { ERRANDS_TAG_ID, isErrandTask } from '@/core/errands';
 import { groupErrandsDocument, isErrandsOrderingView } from '@/core/errand-order';
 import { inToday } from '@/core/membership';
-import { contextLabelFor, suggestionsForMyDay, supportsCompletedTasks, withCompletedTasks, type AddTarget, type ListDocument, type ListItem, type ListSection } from '@/core/selectors';
+import { completedLogbookTaskIds, contextLabelFor, suggestionsForMyDay, supportsCompletedTasks, withCompletedTasks, type AddTarget, type ListDocument, type ListItem, type ListSection } from '@/core/selectors';
+import { TRASH_RETENTION_DAYS } from '@/core/commands';
 import type { CalendarEvent, ItemOrderScope, Project, Task } from '@/core/types';
 import { useApp, useIndexes } from '@/state/store';
 import * as actions from '@/state/actions';
@@ -104,7 +105,7 @@ function DateChip({ task, today, hideStart }: { task: Task; today: string; hideS
 }
 
 function TaskRow({
-  item, sectionId, orderedIds, orderIds = orderedIds, scope, isPhone, nested = false, canOrder = true, myDayView = scope === 'today', mobileMode = 'browse',
+  item, sectionId, orderedIds, orderIds = orderedIds, scope, isPhone, nested = false, canOrder = true, myDayView = scope === 'today', mobileMode = 'browse', logbook = false,
 }: {
   item: Extract<ListItem, { kind: 'task' }>;
   sectionId: string;
@@ -115,6 +116,7 @@ function TaskRow({
   nested?: boolean;
   canOrder?: boolean;
   myDayView?: boolean;
+  logbook?: boolean;
   mobileMode?: MobileListMode;
 }) {
   const { task, meta } = item;
@@ -149,6 +151,7 @@ function TaskRow({
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLLIElement>) => {
+    if (event.target !== event.currentTarget) return;
     const rows = Array.from(
       rowRef.current?.closest('[data-list-root]')?.querySelectorAll<HTMLElement>('[data-row]') ?? [],
     );
@@ -313,6 +316,15 @@ function TaskRow({
           </div>
         ) : null}
       </div>
+      {selection.length === 0 && !selecting && logbook && task.status === 'completed' ? (
+        <IconButton label={`Move ${task.title || 'untitled task'} to Trash`} className="shrink-0 self-center hover:text-danger"
+          onClick={(event) => { event.stopPropagation(); actions.trashLogbookTasks([task.id]); }}>
+          <TrashIcon size={17} />
+        </IconButton>
+      ) : null}
+      {selection.length === 0 && !selecting && task.deletedAt !== null ? (
+        <Button size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); actions.restoreItem(task.id); }}>Restore</Button>
+      ) : null}
       {canOrder && orderIds.length > 1 && (!isPhone || mobileMode === 'arrange') ? <OrderHandle id={task.id} ids={orderIds} group={sectionId} scope={scope} /> : null}
     </li>
   );
@@ -713,7 +725,7 @@ function SectionHeader({ section, onAdd, onPrint, collapsed, onToggle }: { secti
 }
 
 /** The batch toolbar shown while a multiple selection is active (R24). */
-function SelectionBar({ ids }: { ids: string[] }) {
+function SelectionBar({ ids, onTrashCompleted }: { ids: string[]; onTrashCompleted?: () => void }) {
   const db = useApp((s) => s.db);
   const today = useApp((s) => s.today);
   const settings = useApp((s) => s.db.settings);
@@ -750,7 +762,9 @@ function SelectionBar({ ids }: { ids: string[] }) {
       {!isPhone ? <Button size="sm" variant="ghost" onClick={open('when')}><CalendarIcon size={14} />When</Button> : null}
       <Button size="sm" variant="ghost" onClick={open('deadline')}><FlagIcon size={14} />Due</Button>
       <Button size="sm" variant="ghost" onClick={open('move')}><MoveIcon size={14} />Move</Button>
-      <Button size="sm" variant="ghost" onClick={() => { actions.setStatus(ids, 'completed'); clearSelection(); }}>Complete</Button>
+      {onTrashCompleted ? (
+        <Button size="sm" variant="danger" onClick={onTrashCompleted}><TrashIcon size={15} />Trash</Button>
+      ) : <Button size="sm" variant="ghost" onClick={() => { actions.setStatus(ids, 'completed'); clearSelection(); }}>Complete</Button>}
       {!isPhone ? <>
         <Button size="sm" variant="ghost" onClick={() => { actions.setStatus(ids, 'canceled'); clearSelection(); }}>Cancel</Button>
         <IconButton label="Move selection to Trash" tone="danger" onClick={() => actions.deleteTasks(ids)}><TrashIcon /></IconButton>
@@ -762,7 +776,7 @@ function SelectionBar({ ids }: { ids: string[] }) {
           <div className="mobile-list-options">
             <button type="button" onClick={() => setPopover('when')}><CalendarIcon size={17} />Schedule selected tasks</button>
             <button type="button" onClick={() => { actions.setStatus(ids, 'canceled'); clearSelection(); setPopover(null); }}>Cancel selected tasks</button>
-            <button type="button" className="text-danger" onClick={() => { actions.deleteTasks(ids); clearSelection(); setPopover(null); }}><TrashIcon size={17} />Move selection to Trash</button>
+            {!onTrashCompleted ? <button type="button" className="text-danger" onClick={() => { actions.deleteTasks(ids); clearSelection(); setPopover(null); }}><TrashIcon size={17} />Move selection to Trash</button> : null}
           </div>
         </Popover>
       ) : null}
@@ -966,6 +980,7 @@ export function ListView({ doc: sourceDoc }: { doc: ListDocument }) {
   const [printSplitIndex, setPrintSplitIndex] = useState(0);
   const [expandPrintChecklists, setExpandPrintChecklists] = useState(false);
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
+  const [pendingLogbookIds, setPendingLogbookIds] = useState<string[] | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [mobileMode, setMobileMode] = useState<MobileListMode>('browse');
   const [optionsAnchor, setOptionsAnchor] = useState<HTMLElement | null>(null);
@@ -991,6 +1006,7 @@ export function ListView({ doc: sourceDoc }: { doc: ListDocument }) {
   useEffect(() => {
     setMobileMode('browse');
     setOptionsAnchor(null);
+    setPendingLogbookIds(null);
     setNoArea(false);
   }, [doc.view]);
 
@@ -1053,6 +1069,12 @@ export function ListView({ doc: sourceDoc }: { doc: ListDocument }) {
   const openTask: Task | undefined = openItemId ? db.tasks[openItemId] : undefined;
 
   const isEmpty = doc.sections.every((s) => s.items.length === 0);
+  const completedIds = useMemo(() => completedLogbookTaskIds(doc), [doc]);
+  const trashCompletedControl = completedIds.length > 0 && selection.length === 0 ? (
+    <Button size="sm" variant="secondary" onClick={() => setPendingLogbookIds(completedIds)}>
+      <TrashIcon size={15} />Trash completed ({completedIds.length})
+    </Button>
+  ) : null;
   const trashItemCount = doc.view === 'trash'
     ? doc.sections.reduce((count, section) => count + section.items.length, 0)
     : 0;
@@ -1176,6 +1198,7 @@ export function ListView({ doc: sourceDoc }: { doc: ListDocument }) {
                 {doc.view === 'today' || doc.view === 'allTasks' ? <TaskTagFilter
                   view={doc.view} expandPrintChecklists={expandPrintChecklists}
                   onExpandPrintChecklistsChange={setExpandPrintChecklists} hidePrintControls /> : null}
+                {trashCompletedControl}
                 <span className="flex-1" />
                 {areaFilterActive ? <Button size="sm" variant="secondary" onClick={() => setNoArea(false)}>No area ×</Button> : null}
                 {hasTaskRows ? <Button size="sm" variant="ghost" onClick={() => setMobileMode('select')}>Select</Button> : null}
@@ -1196,6 +1219,7 @@ export function ListView({ doc: sourceDoc }: { doc: ListDocument }) {
               onExpandPrintChecklistsChange={setExpandPrintChecklists}
             />
           ) : null}
+          {trashCompletedControl}
           {doc.view === 'trash' ? (
             <Button size="sm" variant="danger" disabled={isEmpty} onClick={() => setConfirmEmptyTrash(true)}>
               <TrashIcon size={14} />Empty Trash
@@ -1365,6 +1389,7 @@ export function ListView({ doc: sourceDoc }: { doc: ListDocument }) {
                       orderIds={orderIds}
                       scope={errand ? 'errands' : scope}
                       myDayView={doc.view === 'today'}
+                      logbook={doc.view === 'logbook'}
                       isPhone={isPhone}
                       mobileMode={activeMobileMode}
                       canOrder={item.task.status === 'open' && (errand || canOrder)}
@@ -1402,11 +1427,34 @@ export function ListView({ doc: sourceDoc }: { doc: ListDocument }) {
         />
       ) : null}
 
-      {selection.length > 0 ? <SelectionBar ids={selection} /> : null}
+      {selection.length > 0 ? <SelectionBar ids={selection}
+        onTrashCompleted={isPhone && doc.view === 'logbook' && selection.every((id) => db.tasks[id]?.status === 'completed')
+          ? () => { actions.trashLogbookTasks(selection); finishMobileMode(); } : undefined} /> : null}
 
       {isPhone && openTask ? (
         <Modal label="Edit task" onClose={() => openItem(null)}>
           <TaskEditor task={openTask} onClose={() => openItem(null)} embedded />
+        </Modal>
+      ) : null}
+
+      {pendingLogbookIds && doc.view === 'logbook' ? (
+        <Modal label="Move completed tasks to Trash" onClose={() => setPendingLogbookIds(null)}>
+          <div className="p-4">
+            <h2 className="text-[16px] font-semibold">
+              Move {pendingLogbookIds.length} completed {pendingLogbookIds.length === 1 ? 'task' : 'tasks'} to Trash?
+            </h2>
+            <p className="mt-1.5 text-[14px] text-muted">
+              Only completed tasks shown in Logbook will move. Canceled tasks and projects will stay.
+              You can restore tasks from Trash for {TRASH_RETENTION_DAYS} days unless you empty it sooner.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button size="sm" variant="ghost" onClick={() => setPendingLogbookIds(null)}>Cancel</Button>
+              <Button size="sm" variant="danger" onClick={() => {
+                actions.trashLogbookTasks(pendingLogbookIds);
+                setPendingLogbookIds(null);
+              }}>Move to Trash</Button>
+            </div>
+          </div>
         </Modal>
       ) : null}
 

@@ -679,8 +679,15 @@ function logbookView(db: Database, ix: Indexes, opts: QueryOptions, projectsOnly
     current.items.push(row.item);
   }
   const view: ViewKey = projectsOnly ? 'loggedProjects' : 'logbook';
-  return doc(view, VIEW_TITLES[view] as string, null, sections, opts,
+  return doc(view, VIEW_TITLES[view] as string, projectsOnly ? null : 'Completed and canceled work', sections, opts,
     'Nothing logged yet. Completed and canceled work is kept here.', inboxTarget());
+}
+
+export function completedLogbookTaskIds(doc: ListDocument): string[] {
+  if (doc.view !== 'logbook') return [];
+  return doc.sections.flatMap((section) => section.items.flatMap((item) =>
+    item.kind === 'task' && item.task.status === 'completed' && item.task.deletedAt === null
+      ? [item.task.id] : []));
 }
 
 function trashView(db: Database, ix: Indexes, opts: QueryOptions): ListDocument {
