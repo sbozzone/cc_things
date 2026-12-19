@@ -6,6 +6,7 @@ import { Button, IconButton } from './primitives';
 import { CopyIcon, TrashIcon } from './icons';
 
 interface TokenRow {
+  scope: 'tasks:read' | 'full' | null;
   id: string;
   name: string;
   created_at: string;
@@ -42,7 +43,8 @@ function TokensSection() {
   const pushToast = useApp((s) => s.pushToast);
   const [tokens, setTokens] = useState<TokenRow[] | null>(null);
   const [name, setName] = useState('');
-  const [fresh, setFresh] = useState<{ name: string; token: string } | null>(null);
+  const [readOnly, setReadOnly] = useState(true);
+  const [fresh, setFresh] = useState<{ id: string; name: string; token: string; readOnly: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -65,15 +67,16 @@ function TokensSection() {
       const response = await fetch('/api/auth/tokens', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ name, scope: readOnly ? 'tasks:read' : 'full' }),
       });
-      const body = (await response.json()) as { name?: string; token?: string; error?: string };
-      if (!response.ok || !body.token) {
+      const body = (await response.json()) as { id?: string; name?: string; token?: string; error?: string; scope?: string };
+      if (!response.ok || !body.token || !body.id || body.scope !== (readOnly ? 'tasks:read' : 'full')) {
         pushToast({ message: body.error ?? 'Could not create a token.', tone: 'error' });
         return;
       }
-      setFresh({ name: body.name ?? name, token: body.token });
+      setFresh({ id: body.id, name: body.name ?? name, token: body.token, readOnly });
       setName('');
+      setReadOnly(true);
       await load();
     } finally {
       setBusy(false);
@@ -81,7 +84,12 @@ function TokensSection() {
   };
 
   const revoke = async (id: string) => {
-    await fetch(`/api/auth/tokens?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const response = await fetch(`/api/auth/tokens?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!response.ok) {
+      pushToast({ message: 'Could not revoke this token.', tone: 'error' });
+      return;
+    }
+    setFresh((current) => current?.id === id ? null : current);
     await load();
   };
 
@@ -93,6 +101,7 @@ function TokensSection() {
       {fresh ? (
         <div className="mb-2 rounded-lg border border-accent bg-accent-soft p-3 text-[13px]">
           <p className="font-medium text-accent">Copy “{fresh.name}” now — it will not be shown again.</p>
+          <p>{fresh.readOnly ? 'Read tasks only · tasks:read' : 'Full automation access'}</p>
           <div className="mt-1.5 flex items-center gap-1.5">
             <code className="min-w-0 flex-1 truncate rounded-md bg-surface px-2 py-1.5 font-mono text-[12px]">{fresh.token}</code>
             <IconButton
@@ -117,6 +126,19 @@ function TokensSection() {
           void create();
         }}
       >
+        <label className="w-full text-[13px] font-medium">
+          Access
+          <select className="mt-1 block h-11 w-full rounded-md border border-line bg-surface px-2 text-base"
+            disabled={busy} value={readOnly ? 'tasks:read' : 'full'}
+            onChange={(event) => setReadOnly(event.target.value === 'tasks:read')}>
+            <option value="tasks:read">Read tasks only</option>
+            <option value="full">Full automation access</option>
+          </select>
+          <span className="mt-1 block text-[12.5px] font-normal text-muted">
+            {readOnly ? 'Can read all synced tasks and notes. Cannot make changes.'
+              : 'Can also create projects and create, edit or delete tasks.'}
+          </span>
+        </label>
         <input
           type="text"
           value={name}
@@ -139,6 +161,8 @@ function TokensSection() {
             <li key={token.id} className="flex items-center gap-2 px-3 py-2 text-[13px]">
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">{token.name}</p>
+                <p className="text-[12px] text-muted">{token.scope === 'tasks:read' ? 'Read tasks only · tasks:read'
+                  : token.scope === 'full' ? 'Full automation access' : 'Unknown access'}</p>
                 <p className="text-[12px] text-faint">
                   Created {new Date(token.created_at).toLocaleDateString()}
                   {token.last_used ? ` · last used ${new Date(token.last_used).toLocaleDateString()}` : ' · never used'}

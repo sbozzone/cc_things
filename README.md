@@ -162,12 +162,14 @@ immediately without re-persisting or re-queueing it.
 
 ## Automation API
 
-Create a token in **Settings → Automation** (requires an account). All endpoints take
-`Authorization: Bearer <token>` and accept an `Idempotency-Key` header on writes.
+Create a token in **Settings → Automation** (requires an account). **Read tasks only**
+(`tasks:read`) is the default in Settings. Existing tokens retain full access. Send
+`Authorization: Bearer <token>` over HTTPS. Use an `Idempotency-Key` on creates.
+See [daily retrieval and ChatGPT integration](docs/automation.md) for setup, examples and limitations.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/v1/tasks` | Search with `query`, `status`, `limit`, `cursor` |
+| `GET` | `/api/v1/tasks` | Search with `query`, `status`, `limit`, `cursor`. Use `due=today`, `due=overdue` or `due=upcoming` for deadlines and `view=today` for My Day. |
 | `POST` | `/api/v1/tasks` | Create a task, with checklist and tags |
 | `GET` | `/api/v1/tasks/:id` | Retrieve one task |
 | `PATCH` | `/api/v1/tasks/:id` | Update, complete, cancel, move or delete |

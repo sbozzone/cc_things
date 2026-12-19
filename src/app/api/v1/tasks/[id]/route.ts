@@ -15,20 +15,20 @@ interface StoredTask {
 /** Retrieve one task (R30, property retrieval). */
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   if (!syncConfigured()) return apiError('This deployment has no account backend.', 501);
-  const session = await tokenSession(request);
-  if (!session) return apiError('A valid bearer token is required.', 401);
+  const session = await tokenSession(request, 'tasks:read');
+  if (session instanceof Response) return session;
 
   const { id } = await context.params;
   const task = (await readEntities<StoredTask>(session.ownerId, 'tasks')).find((t) => t.id === id && t.deletedAt === null);
   if (!task) return apiError('No task with that id in this account.', 404);
-  return Response.json({ data: task });
+  return Response.json({ data: task }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 /** Update, complete, cancel or move a task. */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   if (!syncConfigured()) return apiError('This deployment has no account backend.', 501);
-  const session = await tokenSession(request);
-  if (!session) return apiError('A valid bearer token is required.', 401);
+  const session = await tokenSession(request, 'full');
+  if (session instanceof Response) return session;
 
   const { id } = await context.params;
   let body: Record<string, unknown>;

@@ -14,30 +14,48 @@ import { capitalizeNewTitle } from '@/core/text';
 export interface TokenSession {
   ownerId: string;
   tokenId: string;
+  scope: AutomationScope;
 }
 
-export function hashToken(token: string): string {
-  return createHash('sha256').update(token).digest('hex');
+export type AutomationScope = 'full' | 'tasks:read';
+
+// Persist the scope alongside the digest in the existing text column. Unmodified
+// deployments only look up bare hex digests, so cannot grant these tokens writes.
+export function hashToken(token: string, scope: AutomationScope = 'full'): string {
+  const digest = createHash('sha256').update(token).digest('hex');
+  return scope === 'tasks:read' ? `tasks:read:${digest}` : digest;
 }
 
-/** Resolves a bearer token to an owner. Returns null for anything unrecognised or revoked. */
-export async function tokenSession(request: Request): Promise<TokenSession | null> {
+export function storedScope(hash: string): AutomationScope | null {
+  if (/^[a-f0-9]{64}$/.test(hash)) return 'full';
+  if (/^tasks:read:[a-f0-9]{64}$/.test(hash)) return 'tasks:read';
+  return null;
+}
+
+/** Only the two task GET handlers opt into scoped reads. Reject before any body or replay lookup. */
+export async function tokenSession(request: Request, required: AutomationScope): Promise<TokenSession | Response> {
+  const unauthorized = () => apiError('A valid bearer token is required.', 401);
   const header = request.headers.get('authorization');
-  if (!header?.toLowerCase().startsWith('bearer ')) return null;
+  if (!header?.toLowerCase().startsWith('bearer ')) return unauthorized();
   const token = header.slice(7).trim();
-  if (token.length < 20 || token.length > 200) return null;
+  if (token.length < 20 || token.length > 200) return unauthorized();
 
-  const rows = await query<{ id: string; owner_id: string }>(
-    `select t.id, t.owner_id
+  const rows = await query<{ id: string; owner_id: string; token_hash: string }>(
+    `select t.id, t.owner_id, t.token_hash
        from automation_tokens t
        join accounts a on a.id = t.owner_id
-      where t.token_hash = $1 and t.revoked_at is null and a.deleted_at is null`,
-    [hashToken(token)],
+      where t.token_hash in ($1, $2) and t.revoked_at is null and a.deleted_at is null`,
+    [hashToken(token), hashToken(token, 'tasks:read')],
   );
   const row = rows[0];
-  if (!row) return null;
+  if (!row || rows.length !== 1) return unauthorized();
+  const scope = storedScope(row.token_hash);
+  if (!scope) return unauthorized();
+  if (scope !== 'full' && (required !== 'tasks:read' || request.method !== 'GET')) {
+    return apiError('This token only allows GET requests for tasks.', 403);
+  }
   await query('update automation_tokens set last_used = now() where id = $1', [row.id]);
-  return { ownerId: row.owner_id, tokenId: row.id };
+  return { ownerId: row.owner_id, tokenId: row.id, scope };
 }
 
 /** Returns a stored response for a repeated idempotency key, so a retry is a no-op. */

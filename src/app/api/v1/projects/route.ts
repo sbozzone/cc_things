@@ -11,8 +11,8 @@ export const dynamic = 'force-dynamic';
 /** Structured project creation with headings and tasks in one call (R30). */
 export async function POST(request: Request) {
   if (!syncConfigured()) return apiError('This deployment has no account backend.', 501);
-  const session = await tokenSession(request);
-  if (!session) return apiError('A valid bearer token is required.', 401);
+  const session = await tokenSession(request, 'full');
+  if (session instanceof Response) return session;
 
   const idempotencyKey = request.headers.get('idempotency-key');
   const replay = await replayIdempotent(session.ownerId, idempotencyKey);

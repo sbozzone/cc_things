@@ -3,6 +3,9 @@ import {
   tokenSession, validateTaskInput, writeEntities,
 } from '@/server/automation';
 import { syncConfigured } from '@/server/env';
+import { isDateOnly, todayIn } from '@/core/dates';
+import { inToday, isOverdue } from '@/core/membership';
+import type { Task } from '@/core/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,17 +15,24 @@ export const dynamic = 'force-dynamic';
  * searches, and an idempotency key that returns the original id on a repeat.
  */
 
-interface StoredTask {
-  id: string; title: string; notes: string; status: string; parentType: string;
-  parentId: string | null; headingId: string | null; planning: string;
-  startDate: string | null; deadline: string | null; deletedAt: string | null;
-  createdAt: string; updatedAt: string;
+async function planningDay(ownerId: string, params: URLSearchParams) {
+  const asOf = params.get('asOf');
+  if (asOf !== null) return !params.has('timeZone') && isDateOnly(asOf) ? asOf : null;
+  const override = params.get('timeZone');
+  const zone = override ?? (await readEntities<{ id: string; planningTimeZone?: string }>(ownerId, 'settings'))
+    .find((row) => row.id === 'settings')?.planningTimeZone ?? 'UTC';
+  try {
+    // Canonicalize before using the shared formatter cache.
+    return todayIn(new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone, Date.now());
+  } catch {
+    return override === null ? todayIn('UTC', Date.now()) : null;
+  }
 }
 
 export async function GET(request: Request) {
   if (!syncConfigured()) return apiError('This deployment has no account backend.', 501);
-  const session = await tokenSession(request);
-  if (!session) return apiError('A valid bearer token is required.', 401);
+  const session = await tokenSession(request, 'tasks:read');
+  if (session instanceof Response) return session;
 
   const url = new URL(request.url);
   const search = (url.searchParams.get('query') ?? '').trim().toLowerCase();
@@ -30,9 +40,43 @@ export async function GET(request: Request) {
   const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') ?? 50) || 50));
   const cursor = url.searchParams.get('cursor');
 
-  const tasks = (await readEntities<StoredTask>(session.ownerId, 'tasks'))
+  const due = url.searchParams.get('due');
+  const view = url.searchParams.get('view');
+  if (due !== null && view !== null) return apiError('Choose either due or view.', 400);
+  const filter = due ?? view;
+  if (filter !== null && !['today', 'overdue', 'upcoming'].includes(filter)) {
+    return apiError('Choose today, overdue or upcoming.', 400);
+  }
+  const day = filter === null ? null : await planningDay(session.ownerId, url.searchParams);
+  if (filter !== null && !day) return apiError('Provide a valid timeZone or YYYY-MM-DD asOf date.', 400);
+
+  // Upcoming omits linked repeats just like the app. Deadline searches still
+  // include every stored occurrence, including those due today.
+  const repeating = new Set<string>();
+  if (view === 'upcoming') {
+    const templates = await readEntities<{ id: string; deletedAt: string | null }>(session.ownerId, 'repeatTemplates');
+    const active = new Set(templates.filter((row) => row.deletedAt === null).map((row) => row.id));
+    if (active.size) {
+      const links = await readEntities<{ materializedId: string; templateId: string; deletedAt: string | null }>(
+        session.ownerId, 'occurrenceLinks');
+      for (const link of links) {
+        if (link.deletedAt === null && active.has(link.templateId)) repeating.add(link.materializedId);
+      }
+    }
+  }
+  const tasks = (await readEntities<Task>(session.ownerId, 'tasks'))
     .filter((task) => task.deletedAt === null)
     .filter((task) => (status === 'all' ? true : task.status === status))
+    .filter((task) => {
+      if (!day) return true;
+      if (view !== null && task.status !== 'open') return false;
+      if (view === 'today') return inToday(task, null, day);
+      if (view === 'upcoming') return !repeating.has(task.id) &&
+        ((isDateOnly(task.startDate) && task.startDate > day) || (isDateOnly(task.deadline) && task.deadline >= day));
+      if (!isDateOnly(task.deadline)) return false;
+      if (filter === 'overdue') return isOverdue(task, day);
+      return filter === 'today' ? task.deadline === day : task.deadline > day;
+    })
     .filter((task) => (search ? `${task.title} ${task.notes}`.toLowerCase().includes(search) : true))
     .sort((a, b) => a.id.localeCompare(b.id));
 
@@ -43,13 +87,14 @@ export async function GET(request: Request) {
   return Response.json({
     data: page.map(shape),
     pagination: { limit, nextCursor: next, total: tasks.length },
-  });
+    ...(day ? { asOf: day } : {}),
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 export async function POST(request: Request) {
   if (!syncConfigured()) return apiError('This deployment has no account backend.', 501);
-  const session = await tokenSession(request);
-  if (!session) return apiError('A valid bearer token is required.', 401);
+  const session = await tokenSession(request, 'full');
+  if (session instanceof Response) return session;
 
   const idempotencyKey = request.headers.get('idempotency-key');
   const replay = await replayIdempotent(session.ownerId, idempotencyKey);
@@ -84,7 +129,7 @@ export async function POST(request: Request) {
   return Response.json(response, { status: 201 });
 }
 
-function shape(task: StoredTask) {
+function shape(task: Task) {
   return {
     id: task.id,
     title: task.title,
